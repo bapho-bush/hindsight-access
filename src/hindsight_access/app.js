@@ -28,12 +28,12 @@ function clearDashboard() {
 }
 
 window.addEventListener('pagehide', clearDashboard);
-window.addEventListener('pageshow', () => {
+function openDashboard() {
   controller = new AbortController();
   $('#login').hidden = true;
   dashboard.hidden = false;
   busy(dashboard, load);
-});
+}
 
 async function request(path, method = 'GET', body) {
   const headers = {'X-Hindsight-Access': '1'};
@@ -225,3 +225,9 @@ for (const button of document.querySelectorAll('[data-copy]')) {
     }
   };
 }
+
+// A deferred module can execute after the first pageshow.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) openDashboard();
+});
+openDashboard();

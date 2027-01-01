@@ -5,8 +5,8 @@ Build the wheel locally. Mount only its pure Python package and static assets as
 ```sh
 uv build --wheel
 tmp=$(mktemp -d)
-unzip -q dist/hindsight_access-0.2.0-py3-none-any.whl 'hindsight_access/*' -d "$tmp"
-kubectl -n hindsight create configmap hindsight-access-0-2-0 --from-file="$tmp/hindsight_access"
+unzip -q dist/hindsight_access-0.2.1-py3-none-any.whl 'hindsight_access/*' -d "$tmp"
+kubectl -n hindsight create configmap hindsight-access-0-2-1 --from-file="$tmp/hindsight_access"
 ```
 
 Use the existing Control Plane secret. If the API already inherits `HINDSIGHT_CP_ACCESS_KEY` through `envFrom`, omit the `extraEnv` example. Otherwise replace `existing-control-plane-secret` with your existing Secret name and key. Remove the previous `HINDSIGHT_API_HTTP_ADMIN_KEY` entry when upgrading. Replace the public origin below with your Control Plane origin. Merge these fields into the existing `api` mapping, preserving any other entries in each list.
@@ -25,7 +25,7 @@ api:
   extraVolumes:
     - name: hindsight-access
       configMap:
-        name: hindsight-access-0-2-0
+        name: hindsight-access-0-2-1
   extraVolumeMounts:
     - name: hindsight-access
       mountPath: /app/api/hindsight_access

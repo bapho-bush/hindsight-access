@@ -34,6 +34,8 @@ Run the tests in this **local mock stack only**. Integration tests create and de
 ```sh
 docker compose exec -T api python - < tests/test_mcp.py
 docker compose exec -T api python - < tests/integration.py
+# Optional with Playwright and Chromium installed, before shutting down
+python tests/dashboard.py
 docker compose down -v  # discard the demo database
 ```
 
@@ -55,7 +57,7 @@ URL-encode bank IDs in REST paths. For MCP, use the original ID with `bank_id` a
 
 ## Install on an existing instance
 
-1. Back up your configuration. Install the locally built wheel in the API Python environment with `uv pip install --offline --no-deps dist/hindsight_access-0.2.0-py3-none-any.whl`, or use [the Helm example](docs/helm.md).
+1. Back up your configuration. Install the locally built wheel in the API Python environment with `uv pip install --offline --no-deps dist/hindsight_access-0.2.1-py3-none-any.whl`, or use [the Helm example](docs/helm.md).
 2. Keep your existing tenant secret. Set `HINDSIGHT_API_TENANT_EXTENSION=hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension` and `HINDSIGHT_API_TENANT_API_KEY` if using a new instance. Leave `HINDSIGHT_API_TENANT_MCP_AUTH_DISABLED` unset.
 3. Set `HINDSIGHT_API_HTTP_EXTENSION=hindsight_access:Access` and `HINDSIGHT_API_HTTP_ORIGIN=https://your-host` on the API. Use the exact public origin, including any non-default port and no trailing slash. Share the existing `HINDSIGHT_CP_ACCESS_KEY` secret with the API process. The key must be at least 32 characters, random and distinct from the tenant and MCP credentials. Keep it out of client code and agent settings.
 4. Serve both applications on the same origin. Route `/ext/access` and `/ext/access/*` to the API with paths intact. Keep `/login` and `/api/auth/*` on the Control Plane. Forward cookies, Origin and authorization headers, enforce your usual mTLS policy, disable caching, limit request size and rate, and redact credentials and bodies in logs. Restart the API. For an upgrade from 0.1.0 remove `HINDSIGHT_API_HTTP_ADMIN_KEY`. Existing agent keys and grants survive the upgrade.
