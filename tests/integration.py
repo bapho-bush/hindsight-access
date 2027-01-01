@@ -12,6 +12,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
 
+from hindsight_access.session import valid_session
+
 HOST = "http://127.0.0.1:8888"
 ROOT = "/ext/access"
 KEYS = ROOT + "/api/keys"
@@ -29,7 +31,17 @@ class Integration(unittest.TestCase):
         self.assertEqual(os.getenv("HINDSIGHT_API_LLM_PROVIDER"), "mock")
         self.http = httpx.Client(base_url=HOST, timeout=90)
         self.addCleanup(self.http.close)
-        self.admin = headers(os.environ["HINDSIGHT_API_HTTP_ADMIN_KEY"])
+        self.cp_key = os.environ["HINDSIGHT_CP_ACCESS_KEY"]
+        login = httpx.post(
+            "http://control-plane:9999/api/auth/login", json={"key": self.cp_key}
+        )
+        login.raise_for_status()
+        self.session = login.cookies["hindsight_cp_access"]
+        self.admin = {
+            "Cookie": "hindsight_cp_access=" + self.session,
+            "Origin": os.environ["HINDSIGHT_API_HTTP_ORIGIN"],
+            "X-Hindsight-Access": "1",
+        }
         self.native = headers(os.environ["HINDSIGHT_API_TENANT_API_KEY"])
         self.bank = "test-" + uuid4().hex
         self.path = NATIVE + "/" + self.bank
@@ -54,6 +66,76 @@ class Integration(unittest.TestCase):
         self.key = result.json()["key"]["id"]
         self.agent = headers(result.json()["token"])
         return result.json()["token"]
+
+    def test_shared_login(self):
+        issued = int(self.session.split(".")[0])
+        for seconds, accepted in [
+            (-61, False),
+            (-60, True),
+            (86400, True),
+            (86401, False),
+        ]:
+            self.assertEqual(
+                valid_session(self.session, self.cp_key.encode(), issued + seconds),
+                accepted,
+            )
+        self.assertFalse(valid_session(self.session, b"rotated", issued))
+        self.assertEqual(
+            self.http.get(KEYS, headers=headers(self.cp_key)).status_code, 401
+        )
+        self.assertEqual(
+            self.http.get(
+                KEYS, headers={**self.admin, "Cookie": "hindsight_cp_access=invalid"}
+            ).status_code,
+            401,
+        )
+        no_origin = {k: v for k, v in self.admin.items() if k != "Origin"}
+        self.assertEqual(self.http.get(KEYS, headers=no_origin).status_code, 200)
+        for change in (
+            {"Origin": "https://other.example"},
+            {"Sec-Fetch-Site": "cross-site"},
+            {"X-Hindsight-Access": ""},
+            {"Origin": None},
+        ):
+            credentials = {
+                k: v for k, v in {**self.admin, **change}.items() if v is not None
+            }
+            self.assertEqual(
+                self.http.post(KEYS, headers=credentials, json={}).status_code, 403
+            )
+            self.assertEqual(
+                self.http.delete(
+                    KEYS + "/" + str(uuid4()), headers=credentials
+                ).status_code,
+                403,
+            )
+
+    def test_native_mcp_authentication(self):
+        self.issue(["recall"])
+        init = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        }
+        for path in ("/mcp", "/mcp/" + self.bank + "/"):
+            self.assertEqual(self.http.get(path).status_code, 200)
+            for credentials in ({}, self.agent, self.admin, headers(self.cp_key)):
+                self.assertEqual(
+                    self.http.post(path, json=init, headers=credentials).status_code,
+                    401,
+                )
+            result = self.http.post(path, json=init, headers=self.native)
+            self.assertEqual(result.status_code, 200)
+            self.assertIn("serverInfo", result.text)
+        self.assertEqual(
+            self.http.post(ROOT + "/mcp", json=init, headers=self.admin).status_code,
+            401,
+        )
 
     def test_management(self):
         for credentials in ({}, self.native):

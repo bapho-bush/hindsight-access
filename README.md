@@ -11,7 +11,7 @@ This independent [Hindsight OSS HTTP extension](https://hindsight.ai/oss/develop
 Use an empty checkout with Docker Compose, uv and OpenSSL. Build the wheel locally. The Dockerfile installs that wheel offline into the official API image.
 
 ```sh
-(umask 077; set -C; for name in ADMIN_KEY TENANT_KEY DB_PASSWORD; do
+(umask 077; set -C; for name in CP_ACCESS_KEY TENANT_KEY DB_PASSWORD; do
     echo "$name=$(openssl rand -hex 32)"
 done > .env)
 uv build --wheel
@@ -19,7 +19,7 @@ docker compose up -d --build
 curl -fsS http://127.0.0.1:18888/health
 ```
 
-Wait for the health check to pass. Compose binds to loopback and uses the mock LLM, local embeddings and a disposable PostgreSQL database. The mock provider returns canned data. Create a demo bank with the native tenant key.
+Wait for the health check to pass. Compose uses Caddy only in the demo to serve the official Control Plane and API on the same loopback origin. The API uses the mock LLM, local embeddings and a disposable PostgreSQL database. The mock provider returns canned data. Create a demo bank with the native tenant key.
 
 ```sh
 . ./.env
@@ -27,7 +27,7 @@ curl -fsS -X PUT -H "Authorization: Bearer $TENANT_KEY" -H 'Content-Type: applic
   -d '{}' http://127.0.0.1:18888/v1/default/banks/Workshop
 ```
 
-Open [the dashboard](http://127.0.0.1:18888/ext/access/) and sign in with `ADMIN_KEY` from the local `.env`. Click **Create key**, enter a name, choose permissions and optionally set an expiry in local time. Save the agent token immediately. It is returned once. To change permissions or rotate a key, issue a replacement, switch clients and revoke the old one.
+Open [the dashboard](http://127.0.0.1:18888/ext/access/) and follow the link to sign in through the Control Plane with `CP_ACCESS_KEY` from the local `.env`. An existing Control Plane session opens the dashboard directly. Click **Create key**, enter a name, choose permissions and optionally set an expiry in local time. Save the agent token immediately. It is returned once. To change permissions or rotate a key, issue a replacement, switch clients and revoke the old one.
 
 Run the tests in this **local mock stack only**. Integration tests create and delete temporary banks. Revoked or invalid key records remain visible until the demo database is discarded.
 
@@ -55,17 +55,21 @@ URL-encode bank IDs in REST paths. For MCP, use the original ID with `bank_id` a
 
 ## Install on an existing instance
 
-1. Back up your configuration. Install the locally built wheel in the API Python environment with `uv pip install --offline --no-deps dist/hindsight_access-0.1.0-py3-none-any.whl`, or use [the Helm example](docs/helm.md).
+1. Back up your configuration. Install the locally built wheel in the API Python environment with `uv pip install --offline --no-deps dist/hindsight_access-0.2.0-py3-none-any.whl`, or use [the Helm example](docs/helm.md).
 2. Keep your existing tenant secret. Set `HINDSIGHT_API_TENANT_EXTENSION=hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension` and `HINDSIGHT_API_TENANT_API_KEY` if using a new instance. Leave `HINDSIGHT_API_TENANT_MCP_AUTH_DISABLED` unset.
-3. Set `HINDSIGHT_API_HTTP_EXTENSION=hindsight_access:Access` and supply a separate random `HINDSIGHT_API_HTTP_ADMIN_KEY` from a secret store (for example, generate with `openssl rand -hex 32`). Anyone with this secret can issue keys for every bank. Never distribute it to agents.
-4. Restart the API. If the control plane shares its hostname, route `/ext/access` and `/ext/access/*` to the API with the path intact. Preserve authentication headers, enforce your usual mTLS policy, disable caching, limit request size and rate, and redact credentials and bodies in logs. Restrict management routes to trusted networks where possible.
+3. Set `HINDSIGHT_API_HTTP_EXTENSION=hindsight_access:Access` and `HINDSIGHT_API_HTTP_ORIGIN=https://your-host` on the API. Use the exact public origin, including any non-default port and no trailing slash. Share the existing `HINDSIGHT_CP_ACCESS_KEY` secret with the API process. The key must be at least 32 characters, random and distinct from the tenant and MCP credentials. Keep it out of client code and agent settings.
+4. Serve both applications on the same origin. Route `/ext/access` and `/ext/access/*` to the API with paths intact. Keep `/login` and `/api/auth/*` on the Control Plane. Forward cookies, Origin and authorization headers, enforce your usual mTLS policy, disable caching, limit request size and rate, and redact credentials and bodies in logs. Restart the API. For an upgrade from 0.1.0 remove `HINDSIGHT_API_HTTP_ADMIN_KEY`. Existing agent keys and grants survive the upgrade.
 5. Verify dashboard login, scoped access, denial on an ungranted operation and revocation. Recheck on every Hindsight upgrade. The plugin calls the memory engine and its internal pool directly.
 
 At startup the database role must be able to create the `hindsight_access` schema and its `keys` table. No core tables are altered. The table stores a SHA-256 digest of each 256-bit random token, its short display prefix, metadata, grants and bank creation timestamps. Back up this schema with your database. Deleting or recreating a granted bank invalidates the entire key on the next authentication. `last_used_at` records successful authentication, including requests later denied by the grant check. Expiry and revocation block subsequent requests. Work already in progress can finish.
 
 ### Management API
 
-Use the separate admin bearer token under `/ext/access/api`. The dashboard keeps it in memory for the page session. `GET /banks` lists existing bank IDs. `GET /keys` returns metadata only. `DELETE /keys/{uuid}` revokes a key and preserves its history. `POST /keys` returns `{"key":{...},"token":"..."}` once. Example request body:
+All Control Plane users can manage keys across all banks. The dashboard uses the [signed 24-hour Control Plane session](https://github.com/hindsightai/hindsight/blob/v1.4.1/hindsight-control-plane/src/lib/auth/session.ts). The extension verifies the HttpOnly cookie and requires `X-Hindsight-Access: 1` for every request to `/ext/access/api`. Writes require the exact configured Origin. Sign out through the Control Plane to clear the browser cookie. Rotating the shared key and restarting both services invalidates old sessions. Issued agent tokens have their own expiry and revocation.
+
+The native `/mcp` and `/v1` endpoints remain protected by Hindsight. A GET probe to `/mcp` can return 200 before authentication. Test access with POST initialize. A scoped agent key cannot authenticate those endpoints. Anyone holding the native tenant key can access every bank. Keep agents isolated from the tenant key, the Control Plane session and any administrative credentials.
+
+Under `/ext/access/api`, `GET /banks` lists existing bank IDs. `GET /keys` returns metadata only. `DELETE /keys/{uuid}` revokes a key and preserves its history. `POST /keys` returns `{"key":{...},"token":"..."}` once. The request body can grant different operations per bank.
 
 ```json
 {

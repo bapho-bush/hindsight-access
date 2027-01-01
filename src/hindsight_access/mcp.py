@@ -85,7 +85,7 @@ async def handle(
         result = {
             "protocolVersion": version if version in _VERSIONS else _VERSIONS[-1],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "hindsight-access", "version": "0.1.0"},
+            "serverInfo": {"name": "hindsight-access", "version": "0.2.0"},
         }
     elif method == "ping":
         result = {}

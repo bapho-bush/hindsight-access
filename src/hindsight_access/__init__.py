@@ -1,9 +1,10 @@
 """Hindsight OSS HTTP extension. Agent tokens never authenticate native routes."""
 
-import secrets
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,6 +17,7 @@ from hindsight_api.models import RequestContext
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
 from . import mcp, store
+from .session import require_admin
 
 Operation = Literal["recall", "retain", "reflect"]
 Text = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
@@ -81,17 +83,23 @@ class Access(HttpExtension):
             raise RuntimeError(
                 "Requires ApiKeyTenantExtension, authenticated MCP and public schema"
             )
-        self.admin = self.config.get("admin_key", "")
         self.tenant = tenant.expected_api_key
+        cp_key = os.environ.get("HINDSIGHT_CP_ACCESS_KEY", "")
+        if len(cp_key) < 32 or cp_key in (self.tenant, get_config().mcp_auth_token):
+            raise RuntimeError(
+                "Set a separate HINDSIGHT_CP_ACCESS_KEY (32+ characters) on the Control Plane and API"
+            )
+        self.cp_key = cp_key.encode()
+        self.origin = self.config.get("origin", "")
+        parts = urlsplit(self.origin)
         if (
-            len(self.admin) < 32
-            or not self.admin.isascii()
-            or self.admin in (self.tenant, get_config().mcp_auth_token)
-            or self.admin.startswith("ha_")
-            or any(c.isspace() for c in self.admin)
+            parts.scheme not in ("http", "https")
+            or not parts.hostname
+            or parts.username is not None
+            or self.origin != f"{parts.scheme}://{parts.netloc}"
         ):
             raise RuntimeError(
-                "Set a distinct, random HINDSIGHT_API_HTTP_ADMIN_KEY (32+ ASCII characters)"
+                "Set HINDSIGHT_API_HTTP_ORIGIN to the public Control Plane origin without a trailing slash"
             )
         self.pool = await self.memory._get_pool()
         await store.initialize(self.pool)
@@ -139,8 +147,7 @@ class Access(HttpExtension):
         router = APIRouter(prefix="/access")
 
         async def admin(request: Request):
-            if not secrets.compare_digest(bearer(request), self.admin):
-                raise HTTPException(401, "Invalid admin token")
+            require_admin(request, self.cp_key, self.origin)
 
         async def agent(request: Request, response: Response):
             response.headers.update(NO_CACHE)

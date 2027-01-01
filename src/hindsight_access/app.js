@@ -8,13 +8,12 @@ const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', time
 $('#api').value = new URL('v1/default', location.href).href;
 $('#mcp').value = new URL('mcp', location.href).href;
 
-let session;
+let controller;
 let keys = [];
 let banks = [];
 
-function signOut() {
-  session?.controller.abort();
-  session = null;
+function clearDashboard() {
+  controller?.abort();
   keys = [];
   banks = [];
   $('#confirm').value = '';
@@ -24,21 +23,25 @@ function signOut() {
   for (const node of document.querySelectorAll('tbody, [role="alert"], [role="status"], #target')) {
     node.replaceChildren();
   }
-  dashboard.hidden = $('#logout').hidden = true;
-  $('#login').hidden = false;
-  $('#admin').focus();
+  dashboard.hidden = $('#empty').hidden = $('#keys').hidden = $('#no-banks').hidden = true;
+  $('#create').disabled = true;
 }
 
-$('#logout').onclick = signOut;
-window.addEventListener('pagehide', signOut);
+window.addEventListener('pagehide', clearDashboard);
+window.addEventListener('pageshow', () => {
+  controller = new AbortController();
+  $('#login').hidden = true;
+  dashboard.hidden = false;
+  busy(dashboard, load);
+});
 
 async function request(path, method = 'GET', body) {
-  const headers = {Authorization: 'Bearer ' + session.token};
-  const signal = session.controller.signal;
+  const headers = {'X-Hindsight-Access': '1'};
+  const signal = controller.signal;
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch('api/' + path, {
     method, headers, body: JSON.stringify(body), signal,
-    cache: 'no-store', credentials: 'omit', redirect: 'error',
+    cache: 'no-store', credentials: 'same-origin', mode: 'same-origin', redirect: 'error',
   });
   if (response.status === 204) return;
   const data = await response.json().catch(() => null);
@@ -60,11 +63,13 @@ async function busy(area, task) {
   area.setAttribute('aria-busy', 'true');
   try {
     await task();
-    return true;
   } catch (err) {
-    if (err.status === 401) signOut();
-    if (err.name !== 'AbortError') {
-      (dashboard.hidden ? $('#login-error') : error).textContent = err.message;
+    if (err.status === 401) {
+      clearDashboard();
+      $('#login').hidden = false;
+      $('#signin a').focus();
+    } else if (err.name !== 'AbortError') {
+      error.textContent = err.message;
     }
   } finally {
     area.inert = false;
@@ -80,26 +85,6 @@ async function load() {
   $('#no-banks').hidden = !!banks.length;
   renderKeys();
 }
-
-$('#signin').onsubmit = async event => {
-  event.preventDefault();
-  const token = $('#admin').value.trim();
-  $('#admin').value = '';
-  if (!token) {
-    $('#login-error').textContent = 'Enter your admin token.';
-    return;
-  }
-  session = {token, controller: new AbortController()};
-  if (!await busy($('#signin'), load)) {
-    session?.controller.abort();
-    session = null;
-    $('#admin').focus();
-    return;
-  }
-  $('#login').hidden = true;
-  dashboard.hidden = $('#logout').hidden = false;
-  $('#title').focus();
-};
 
 $('#refresh').onclick = () => busy(dashboard, load);
 

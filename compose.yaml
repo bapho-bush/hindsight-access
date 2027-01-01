@@ -18,10 +18,32 @@ services:
       HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
       HINDSIGHT_API_TENANT_API_KEY: ${TENANT_KEY:?Set TENANT_KEY}
       HINDSIGHT_API_HTTP_EXTENSION: hindsight_access:Access
-      HINDSIGHT_API_HTTP_ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY}
+      HINDSIGHT_CP_ACCESS_KEY: ${CP_ACCESS_KEY:?Set CP_ACCESS_KEY}
+      HINDSIGHT_API_HTTP_ORIGIN: http://127.0.0.1:18888
       HINDSIGHT_API_LLM_PROVIDER: mock
       HINDSIGHT_API_RERANKER_PROVIDER: rrf
       HF_HUB_OFFLINE: "1"
       OMP_NUM_THREADS: "2"
+  control-plane:
+    image: images.hindsight.ai/hindsight-control-plane:1.4.1
+    environment:
+      HINDSIGHT_CP_ACCESS_KEY: ${CP_ACCESS_KEY:?Set CP_ACCESS_KEY}
+      HINDSIGHT_CP_DATAPLANE_API_URL: http://api:8888
+      HINDSIGHT_CP_DATAPLANE_API_KEY: ${TENANT_KEY:?Set TENANT_KEY}
+  # Reproduce a single public origin for browser login in the local demo.
+  demo:
+    image: caddy:2.10-alpine
+    depends_on: [api, control-plane]
+    configs:
+      - source: routes
+        target: /etc/caddy/Caddyfile
     ports:
-      - "127.0.0.1:18888:8888"
+      - "127.0.0.1:18888:8080"
+configs:
+  routes:
+    content: |
+      :8080 {
+        @engine path /ext/access /ext/access/* /health /mcp /mcp/* /v1/*
+        reverse_proxy @engine api:8888
+        reverse_proxy control-plane:9999
+      }

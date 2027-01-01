@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hindsight-access"
-version = "0.1.0"
+version = "0.2.0"
 description = "Per-bank agent keys, a management UI and scoped REST and MCP tools for Hindsight OSS"
 requires-python = ">=3.11"
 dependencies = ["hindsight-api-slim==1.4.1"]

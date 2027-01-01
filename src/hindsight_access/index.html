@@ -28,33 +28,29 @@
         </svg>
         Hindsight <span>Access</span>
       </div>
-      <button id="logout" hidden>Sign out</button>
+      <a href="/">Control Plane</a>
     </div>
   </header>
   <main>
-    <section id="login" aria-labelledby="signin-title">
-      <form class="panel" id="signin" method="post" autocomplete="off">
+    <section id="login" aria-labelledby="signin-title" hidden>
+      <div class="panel" id="signin">
         <div class="art" aria-hidden="true">
           <svg><use href="#key"/></svg>
         </div>
-        <h1 id="signin-title">Admin sign in</h1>
-        <p>Manage agent API keys and memory bank permissions.</p>
-        <label for="admin">Admin token</label>
-        <input type="password" id="admin" required autocomplete="off" spellcheck="false" autofocus>
-        <p role="alert" id="login-error"></p>
-        <button class="primary" type="submit">Sign in</button>
-        <small>Your token stays in memory until you sign out or reload.</small>
-      </form>
+        <h1 id="signin-title">Sign in to Hindsight</h1>
+        <p>Sign in through the Control Plane to manage agent keys and bank permissions.</p>
+        <a class="primary" href="/login?returnTo=%2Fext%2Faccess%2F">Continue to Control Plane</a>
+      </div>
     </section>
 
     <section id="dashboard" class="wrap" aria-labelledby="title" hidden>
       <div class="bar">
-        <h1 id="title" tabindex="-1">API keys</h1>
+        <h1 id="title">API keys</h1>
         <div class="buttons">
           <button id="refresh" aria-label="Refresh keys and banks" title="Refresh keys and banks">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
           </button>
-          <button id="create" class="primary">
+          <button id="create" class="primary" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
             Create key
           </button>

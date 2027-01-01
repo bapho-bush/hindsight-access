@@ -26,11 +26,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .buttons { justify-content: flex-end; }
 header { background: white; border-bottom: 1px solid var(--line); }
 header .bar { height: 68px; }
+header a { color: var(--accent); font-weight: 600; text-underline-offset: 3px; }
 .brand { font-size: 18px; font-weight: 700; letter-spacing: -.035em; }
 .brand svg { width: 33px; height: 33px; color: var(--accent); stroke-width: 3; }
 .brand span { border-left: 1px solid var(--line); padding-left: 12px; color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: -.01em; }
 
-button, input, textarea {
+button, input, textarea, a.primary {
   color: inherit;
   font: inherit;
   background: white;
@@ -39,7 +40,7 @@ button, input, textarea {
   padding: 9px 12px;
   min-width: 0;
 }
-button {
+button, a.primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -60,7 +61,6 @@ button:hover { background: #f4f5fb; }
 .danger:hover { background: #942337; }
 :disabled, [aria-busy] button { opacity: .55; cursor: default; }
 :focus-visible { outline: 3px solid #886ef2; outline-offset: 2px; }
-#title:focus { outline: none; }
 label, legend { display: block; margin-bottom: 7px; padding: 0; }
 label span { font-weight: 400; color: var(--muted); font-size: 13px; }
 input, textarea { display: block; width: 100%; box-shadow: inset 0 1px 2px #27216406; }
@@ -101,8 +101,7 @@ form label, fieldset, dialog .buttons { margin-top: 20px; }
   border-radius: 16px;
 }
 #signin h1 { font-size: 24px; }
-#signin button { width: 100%; min-height: 43px; margin-top: 18px; }
-#signin small { text-align: center; margin-top: 16px; }
+#signin a { width: 100%; min-height: 43px; margin-top: 18px; text-decoration: none; }
 
 #dashboard { padding-block: 46px 64px; }
 #dashboard .bar { margin-bottom: 22px; }
@@ -165,6 +164,9 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: auto; cursor: pointe
   #keys td:last-child:empty { display: none; }
 }
 @media (max-width: 540px) {
+  .brand { gap: 6px; font-size: 16px; }
+  .brand span { padding-left: 6px; font-size: 14px; }
+  header a { font-size: 13px; }
   h1 { font-size: 23px; }
   input, textarea { font-size: 16px; }
   #signin { padding: 22px; }
