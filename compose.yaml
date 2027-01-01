@@ -1,0 +1,27 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HINDSIGHT_API_DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db:5432/postgres
+      HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
+      HINDSIGHT_API_TENANT_API_KEY: ${TENANT_KEY:?Set TENANT_KEY}
+      HINDSIGHT_API_HTTP_EXTENSION: hindsight_access:Access
+      HINDSIGHT_API_HTTP_ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY}
+      HINDSIGHT_API_LLM_PROVIDER: mock
+      HINDSIGHT_API_RERANKER_PROVIDER: rrf
+      HF_HUB_OFFLINE: "1"
+      OMP_NUM_THREADS: "2"
+    ports:
+      - "127.0.0.1:18888:8888"

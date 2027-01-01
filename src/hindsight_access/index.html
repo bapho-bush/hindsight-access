@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Hindsight Access</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" class="sprites">
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="13" height="13" rx="3"/>
+      <path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/>
+    </symbol>
+    <symbol id="key" viewBox="0 0 24 24">
+      <path d="M10 11a6 6 0 1 1 3 3l-2 2H8v3H6v2H3v-4Z"/>
+      <circle cx="16.5" cy="7.5" r=".9"/>
+    </symbol>
+  </svg>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M2 16Q16-5 30 16Q16 37 2 16Z"/>
+          <circle cx="16" cy="16" r="5"/>
+        </svg>
+        Hindsight <span>Access</span>
+      </div>
+      <button id="logout" hidden>Sign out</button>
+    </div>
+  </header>
+  <main>
+    <section id="login" aria-labelledby="signin-title">
+      <form class="panel" id="signin" method="post" autocomplete="off">
+        <div class="art" aria-hidden="true">
+          <svg><use href="#key"/></svg>
+        </div>
+        <h1 id="signin-title">Admin sign in</h1>
+        <p>Manage agent API keys and memory bank permissions.</p>
+        <label for="admin">Admin token</label>
+        <input type="password" id="admin" required autocomplete="off" spellcheck="false" autofocus>
+        <p role="alert" id="login-error"></p>
+        <button class="primary" type="submit">Sign in</button>
+        <small>Your token stays in memory until you sign out or reload.</small>
+      </form>
+    </section>
+
+    <section id="dashboard" class="wrap" aria-labelledby="title" hidden>
+      <div class="bar">
+        <h1 id="title" tabindex="-1">API keys</h1>
+        <div class="buttons">
+          <button id="refresh" aria-label="Refresh keys and banks" title="Refresh keys and banks">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
+          </button>
+          <button id="create" class="primary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+            Create key
+          </button>
+        </div>
+      </div>
+      <p role="alert" id="error"></p>
+      <p id="no-banks" hidden>Create a memory bank in Hindsight, then refresh to issue a key.</p>
+      <div id="empty" class="panel" hidden>
+        <svg aria-hidden="true"><use href="#key"/></svg>
+        <h2>No API keys yet</h2>
+        <p>Each agent can have its own key and permissions.</p>
+      </div>
+      <table id="keys" class="panel" hidden>
+        <thead>
+          <tr>
+            <th scope="col">Key</th><th scope="col">Bank permissions</th>
+            <th scope="col">Status</th><th scope="col">Last used</th>
+            <th scope="col">Expires</th><th scope="col" aria-label="Actions"></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <h2>Agent endpoints</h2>
+      <div class="panel endpoints">
+        <div>
+          <label for="api">API base URL</label>
+          <div class="url">
+            <input readonly id="api">
+            <button data-copy="api" aria-label="Copy API base URL" title="Copy API base URL">
+              <svg aria-hidden="true"><use href="#copy"/></svg>
+            </button>
+          </div>
+        </div>
+        <div>
+          <label for="mcp">MCP endpoint</label>
+          <div class="url">
+            <input readonly id="mcp">
+            <button data-copy="mcp" aria-label="Copy MCP endpoint" title="Copy MCP endpoint">
+              <svg aria-hidden="true"><use href="#copy"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <p role="status"></p>
+    </section>
+  </main>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="new-key" method="post" autocomplete="off">
+      <h2 id="editor-title">Create API key</h2>
+      <label for="name">Key name</label>
+      <input id="name" required maxlength="80" pattern=".*\S.*" autofocus>
+      <label for="description">Description <span>(optional)</span></label>
+      <textarea id="description" rows="2" maxlength="300"></textarea>
+      <label for="expires">Expires <span>(local time, leave blank for no expiry)</span></label>
+      <input id="expires" type="datetime-local">
+      <fieldset>
+        <legend>Bank permissions</legend>
+        <p>Choose at least one operation. Unchecked banks stay private.</p>
+        <div class="permissions">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Bank</th><th scope="col">Recall</th>
+                <th scope="col">Retain</th><th scope="col">Reflect</th>
+              </tr>
+            </thead>
+            <tbody id="grants"></tbody>
+          </table>
+        </div>
+      </fieldset>
+      <p role="alert"></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button class="primary" type="submit">Create key</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="result" aria-labelledby="result-title">
+    <h2 id="result-title">API key created</h2>
+    <p>Save this key now. You won’t be able to view it again.</p>
+    <textarea id="secret" aria-label="New API key" readonly rows="3" spellcheck="false"></textarea>
+    <p role="status"></p>
+    <div class="buttons">
+      <button data-close>Done</button>
+      <button data-copy="secret" class="primary" autofocus>
+        <svg aria-hidden="true"><use href="#copy"/></svg>
+        Copy key
+      </button>
+    </div>
+  </dialog>
+
+  <dialog id="revoke" aria-labelledby="revoke-title">
+    <h2 id="revoke-title">Revoke API key?</h2>
+    <p>Agents using <strong id="target"></strong> will lose access immediately. This can’t be undone.</p>
+    <p role="alert"></p>
+    <div class="buttons">
+      <button data-close autofocus>Cancel</button>
+      <button id="confirm" class="danger">Revoke key</button>
+    </div>
+  </dialog>
+</body>
+</html>
