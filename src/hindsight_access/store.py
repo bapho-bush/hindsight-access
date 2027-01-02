@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import secrets
-from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -13,7 +12,7 @@ from asyncpg import Pool, Record
 Key = dict[str, Any]
 
 _COLUMNS = """
-    id, name, prefix, description, grants::text AS grants,
+    id, name, prefix, description, grants::text AS grants, create_tools,
     created_at, expires_at, revoked_at, last_used_at
 """
 
@@ -23,11 +22,11 @@ _BANK_VERSIONS = """
 """
 
 _BANKS_VALID = f"""
-bank_versions IS NOT DISTINCT FROM (
+bank_versions IS NOT DISTINCT FROM COALESCE((
     SELECT {_BANK_VERSIONS}
     FROM jsonb_object_keys(k.grants) AS g(bank_id)
     JOIN public.banks AS b USING (bank_id)
-)
+), '{{}}'::jsonb)
 """
 
 
@@ -53,26 +52,37 @@ async def initialize(pool: Pool) -> None:
                 revoked_at timestamptz,
                 last_used_at timestamptz
             );
+            ALTER TABLE hindsight_access.keys ADD COLUMN IF NOT EXISTS
+                create_tools text[] NOT NULL DEFAULT '{}';
         """)
 
 
-async def issue(
-    pool: Pool,
-    name: str,
-    description: str,
-    grants: dict[str, list[str]],
-    expires_at: datetime | None,
-) -> dict[str, Key | str]:
+async def _versions(conn, grants, tools):
+    rows = await conn.fetch(
+        """
+        SELECT bank_id, kind, (extract(epoch FROM created_at) * 1000000)::bigint AS v
+        FROM public.banks WHERE bank_id = ANY($1::text[]) FOR SHARE
+        """,
+        list(grants),
+    )
+    if len(rows) != len(grants):
+        raise ValueError("Select existing banks only")
+    for row in rows:
+        if not set(grants[row["bank_id"]]).issubset(tools[row["kind"]]):
+            raise ValueError("Tool unavailable for this bank type")
+    return json.dumps({r["bank_id"]: r["v"] for r in rows})
+
+
+async def issue(pool: Pool, name, description, grants, expires_at, create_tools, tools):
     token = "ha_" + secrets.token_urlsafe(32)
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction():
+        versions = await _versions(conn, grants, tools)
         row = await conn.fetchrow(
             f"""
             INSERT INTO hindsight_access.keys
-                (id, digest, name, prefix, description, grants, expires_at, bank_versions)
-            SELECT $1, $2, $3, $4, $5, $6::text::jsonb, $7, {_BANK_VERSIONS}
-            FROM jsonb_object_keys($6::text::jsonb) AS g(bank_id)
-            LEFT JOIN public.banks AS b USING (bank_id)
-            HAVING count(*) > 0 AND count(*) = count(b.created_at)
+                (id, digest, name, prefix, description, grants, expires_at,
+                 bank_versions, create_tools)
+            VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8::text::jsonb, $9)
             RETURNING {_COLUMNS}
             """,
             uuid4(),
@@ -82,10 +92,30 @@ async def issue(
             description,
             json.dumps(grants),
             expires_at,
+            versions,
+            create_tools,
         )
-    if row is None:
-        raise ValueError("All grants must refer to existing banks")
     return {"key": _key(row), "token": token}
+
+
+async def edit(pool: Pool, key_id: UUID, grants, create_tools, tools):
+    async with pool.acquire() as conn, conn.transaction():
+        versions = await _versions(conn, grants, tools)
+        row = await conn.fetchrow(
+            f"""
+            UPDATE hindsight_access.keys AS k
+            SET grants=$2::text::jsonb, create_tools=$3, bank_versions=$4::text::jsonb
+            WHERE id=$1 AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > clock_timestamp())
+              AND {_BANKS_VALID}
+            RETURNING {_COLUMNS}
+            """,
+            key_id,
+            json.dumps(grants),
+            create_tools,
+            versions,
+        )
+    return _key(row) if row else None
 
 
 async def list_keys(pool: Pool) -> list[Key]:
@@ -110,6 +140,20 @@ async def revoke(pool: Pool, id: UUID) -> bool:
     return updated is True
 
 
+async def bank_catalog(pool):
+    async with pool.acquire() as conn:
+        return await conn.fetch(
+            "SELECT bank_id, kind FROM public.banks ORDER BY bank_id"
+        )
+
+
+async def exists(pool, bank):
+    async with pool.acquire() as conn:
+        return await conn.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM public.banks WHERE bank_id=$1)", bank
+        )
+
+
 async def authenticate(pool: Pool, token: str) -> Key | None:
     if not re.fullmatch(r"ha_[A-Za-z0-9_-]{43}", token):
         return None
@@ -120,8 +164,15 @@ async def authenticate(pool: Pool, token: str) -> Key | None:
             WHERE digest = $1 AND revoked_at IS NULL
               AND (expires_at IS NULL OR expires_at > clock_timestamp())
               AND {_BANKS_VALID}
-            RETURNING {_COLUMNS}
+            RETURNING {_COLUMNS}, (
+                SELECT jsonb_object_agg(b.bank_id, b.config->'mcp_enabled_tools')
+                FROM public.banks b
+                WHERE k.grants ? b.bank_id
+                AND jsonb_typeof(b.config->'mcp_enabled_tools')='array'
+            )::text AS tool_limits
             """,
             hashlib.sha256(token.encode()).digest(),
         )
-    return _key(row) if row is not None else None
+    if row is None:
+        return None
+    return {**_key(row), "tool_limits": json.loads(row["tool_limits"] or "{}")}

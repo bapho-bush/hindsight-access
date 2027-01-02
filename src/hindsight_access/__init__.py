@@ -1,4 +1,4 @@
-"""Hindsight OSS HTTP extension. Agent tokens never authenticate native routes."""
+"""Hindsight Access entry points and management API."""
 
 import os
 from datetime import UTC, datetime
@@ -11,15 +11,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from hindsight_api.config import get_config
 from hindsight_api.engine.response_models import Budget
-from hindsight_api.extensions.builtin.tenant import ApiKeyTenantExtension
 from hindsight_api.extensions.http import HttpExtension
+from hindsight_api.mcp_tools import _DESTRUCTIVE_TOOLS
 from hindsight_api.models import RequestContext
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
-from . import mcp, store
+from . import store
+from .native import AccessMCP, AccessTenant, AccessValidator, authorized_call, catalog
 from .session import require_admin
 
-Operation = Literal["recall", "retain", "reflect"]
+__all__ = ["Access", "AccessMCP", "AccessTenant", "AccessValidator"]
+
 Text = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
 Label = Annotated[
     Text, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
@@ -33,12 +35,27 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Issue(Input):
+class Permissions(Input):
+    grants: dict[Text, Annotated[list[Label], Field(min_length=1)]] = Field(
+        default_factory=dict, max_length=1000
+    )
+    create_tools: list[Literal["create_bank", "create_knowledge_bank"]] = Field(
+        default_factory=list, max_length=2
+    )
+
+    def check(self, tools):
+        if not self.grants and not self.create_tools:
+            raise HTTPException(422, "Choose at least one tool")
+        if not set(self.create_tools).issubset(tools["create"]):
+            raise HTTPException(422, "Creation tool unavailable")
+        for ops in [self.create_tools, *self.grants.values()]:
+            if len(set(ops)) != len(ops):
+                raise HTTPException(422, "Duplicate grant")
+
+
+class Issue(Permissions):
     name: Label
     description: Text = Field(default="", max_length=300)
-    grants: dict[
-        Text, Annotated[list[Operation], Field(min_length=1, max_length=3)]
-    ] = Field(min_length=1, max_length=1000)
     expires_at: AwareDatetime | None = None
 
 
@@ -76,18 +93,23 @@ class Access(HttpExtension):
     async def on_startup(self):
         tenant = self.memory.tenant_extension
         if (
-            type(tenant) is not ApiKeyTenantExtension
+            not isinstance(tenant, AccessTenant)
+            or not isinstance(self.memory._operation_validator, AccessValidator)
+            or not tenant.mcp_guarded
+            or not get_config().mcp_stateless
+            or get_config().mcp_auth_token
             or tenant.mcp_auth_disabled
             or get_config().database_schema != "public"
         ):
             raise RuntimeError(
-                "Requires ApiKeyTenantExtension, authenticated MCP and public schema"
+                "Requires AccessTenant, AccessValidator and AccessMCP, stateless "
+                "authenticated MCP without a legacy token, and public schema"
             )
-        self.tenant = tenant.expected_api_key
         cp_key = os.environ.get("HINDSIGHT_CP_ACCESS_KEY", "")
-        if len(cp_key) < 32 or cp_key in (self.tenant, get_config().mcp_auth_token):
+        if len(cp_key) < 32 or cp_key == tenant.expected_api_key:
             raise RuntimeError(
-                "Set a separate HINDSIGHT_CP_ACCESS_KEY (32+ characters) on the Control Plane and API"
+                "Set a separate HINDSIGHT_CP_ACCESS_KEY (32+ characters) on the "
+                "Control Plane and API"
             )
         self.cp_key = cp_key.encode()
         self.origin = self.config.get("origin", "")
@@ -99,21 +121,26 @@ class Access(HttpExtension):
             or self.origin != f"{parts.scheme}://{parts.netloc}"
         ):
             raise RuntimeError(
-                "Set HINDSIGHT_API_HTTP_ORIGIN to the public Control Plane origin without a trailing slash"
+                "Set HINDSIGHT_API_HTTP_ORIGIN to the public Control Plane origin "
+                "without a trailing slash"
             )
         self.pool = await self.memory._get_pool()
         await store.initialize(self.pool)
+        tenant.pool = self.pool
+        self.tenant = tenant
 
     async def execute(self, key, bank_id, operation, body):
         if operation not in key["grants"].get(bank_id, ()):
             raise HTTPException(403, "Bank or operation not granted")
-        # Only these three engine calls receive the native credential. Never forward headers.
-        ctx = RequestContext(api_key=self.tenant, api_key_id=str(key["id"]))
+        ctx = RequestContext(api_key_id=str(key["id"]))
+        with authorized_call(ctx.api_key_id, bank_id, operation, key["grants"]):
+            return await self._execute(ctx, bank_id, operation, body)
+
+    async def _execute(self, ctx, bank_id, operation, body):
         if operation == "retain":
-            notes = body.items if isinstance(body, Batch) else [body]
             contents = [
                 {**item.model_dump(exclude_none=True), "document_id": str(uuid4())}
-                for item in notes
+                for item in body.items
             ]
             await self.memory.retain_batch_async(bank_id, contents, request_context=ctx)
             return {
@@ -169,8 +196,10 @@ class Access(HttpExtension):
                 headers={
                     **NO_CACHE,
                     "X-Frame-Options": "DENY",
-                    "Content-Security-Policy": "default-src 'none'; style-src 'self'; script-src 'self'; "
-                    "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'self'; "
+                    "font-src 'self'; script-src 'self'; img-src 'self'; "
+                    "connect-src 'self'; "
+                    "frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
                 },
             )
 
@@ -182,16 +211,30 @@ class Access(HttpExtension):
         async def styles():
             return FileResponse(ASSETS / "style.css", headers=NO_CACHE)
 
+        @router.get("/fonts/{name}", include_in_schema=False)
+        async def font(
+            name: Literal[
+                "inter-latin.woff2",
+                "jetbrains-mono-latin.woff2",
+                "FONTS.txt",
+            ],
+        ):
+            media = "text/plain" if name == "FONTS.txt" else "font/woff2"
+            return FileResponse(ASSETS / name, media_type=media, headers=NO_CACHE)
+
         management = APIRouter(prefix="/api", dependencies=[Depends(admin)])
 
         @management.get("/banks")
         async def banks():
-            async with self.pool.acquire() as conn:
-                rows = await conn.fetch(
-                    "SELECT bank_id FROM public.banks ORDER BY bank_id"
-                )
+            rows = await store.bank_catalog(self.pool)
             return JSONResponse(
-                {"banks": [r["bank_id"] for r in rows]}, headers=NO_CACHE
+                {
+                    "banks": [r["bank_id"] for r in rows],
+                    "kinds": {r["bank_id"]: r["kind"] for r in rows},
+                    "tools": catalog(self.tenant),
+                    "destructive": sorted(_DESTRUCTIVE_TOOLS),
+                },
+                headers=NO_CACHE,
             )
 
         @management.get("/keys")
@@ -204,12 +247,27 @@ class Access(HttpExtension):
             response.headers.update(NO_CACHE)
             if data.expires_at is not None and data.expires_at <= datetime.now(UTC):
                 raise HTTPException(422, "Expiry must be in the future")
-            if any(len(set(v)) != len(v) for v in data.grants.values()):
-                raise HTTPException(422, "Duplicate grant")
+            tools = catalog(self.tenant)
+            data.check(tools)
             try:
-                return await store.issue(self.pool, **data.model_dump())
-            except ValueError:
-                raise HTTPException(422, "Select existing banks only") from None
+                return await store.issue(self.pool, tools=tools, **data.model_dump())
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+
+        @management.put("/keys/{key_id}/permissions")
+        async def permissions(key_id: UUID, data: Permissions, response: Response):
+            response.headers.update(NO_CACHE)
+            tools = catalog(self.tenant)
+            data.check(tools)
+            try:
+                key = await store.edit(
+                    self.pool, key_id, tools=tools, **data.model_dump()
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            if not key:
+                raise HTTPException(409, "Key missing or inactive")
+            return {"key": key}
 
         @management.delete("/keys/{key_id}", status_code=204)
         async def revoke(key_id: UUID):
@@ -240,17 +298,5 @@ class Access(HttpExtension):
             return await self.execute(key, bank_id, "reflect", data)
 
         router.include_router(rest)
-
-        @router.post("/mcp")
-        async def tools(request: Request, key: Agent):
-            schemas = {"recall": Search, "retain": Note, "reflect": Search}
-
-            async def invoke(bank_id, operation, payload):
-                data = schemas[operation].model_validate(payload)
-                return await self.execute(key, bank_id, operation, data)
-
-            response = await mcp.handle(request, key, invoke, schemas)
-            response.headers.update(NO_CACHE)
-            return response
 
         return router

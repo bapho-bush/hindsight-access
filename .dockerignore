@@ -1,3 +1,10 @@
 *
-!dist/
-!dist/*.whl
+!src/
+!src/hindsight_access/
+!src/hindsight_access/*.py
+!src/hindsight_access/*.html
+!src/hindsight_access/*.css
+!src/hindsight_access/*.js
+!src/hindsight_access/*.woff2
+!src/hindsight_access/FONTS.txt
+**/__pycache__/

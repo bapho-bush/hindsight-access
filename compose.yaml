@@ -15,13 +15,17 @@ services:
         condition: service_healthy
     environment:
       HINDSIGHT_API_DATABASE_URL: postgresql://postgres:${DB_PASSWORD}@db:5432/postgres
-      HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension
+      HINDSIGHT_API_TENANT_EXTENSION: hindsight_access:AccessTenant
+      HINDSIGHT_API_MCP_EXTENSION: hindsight_access:AccessMCP
+      HINDSIGHT_API_OPERATION_VALIDATOR_EXTENSION: hindsight_access:AccessValidator
+      HINDSIGHT_API_MCP_STATELESS: "true"
       HINDSIGHT_API_TENANT_API_KEY: ${TENANT_KEY:?Set TENANT_KEY}
       HINDSIGHT_API_HTTP_EXTENSION: hindsight_access:Access
       HINDSIGHT_CP_ACCESS_KEY: ${CP_ACCESS_KEY:?Set CP_ACCESS_KEY}
       HINDSIGHT_API_HTTP_ORIGIN: http://127.0.0.1:18888
       HINDSIGHT_API_LLM_PROVIDER: mock
       HINDSIGHT_API_RERANKER_PROVIDER: rrf
+      HINDSIGHT_API_KB_EMBEDDINGS_PROVIDER: text
       HF_HUB_OFFLINE: "1"
       OMP_NUM_THREADS: "2"
   control-plane:

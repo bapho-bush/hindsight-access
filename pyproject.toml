@@ -1,15 +1,8 @@
-[build-system]
-requires = ["hatchling>=1.27"]
-build-backend = "hatchling.build"
+[tool.ruff]
+target-version = "py311"
 
-[project]
-name = "hindsight-access"
-version = "0.2.1"
-description = "Per-bank agent keys, a management UI and scoped REST and MCP tools for Hindsight OSS"
-requires-python = ">=3.11"
-dependencies = ["hindsight-api-slim==1.4.1"]
-license = "MIT"
-readme = "README.md"
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/hindsight_access"]
+[tool.ruff.format]
+quote-style = "double"

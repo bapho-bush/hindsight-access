@@ -6,11 +6,36 @@ const revoke = $('#revoke');
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 
 $('#api').value = new URL('v1/default', location.href).href;
-$('#mcp').value = new URL('mcp', location.href).href;
+$('#mcp').value = new URL('/mcp', location.origin).href;
+
+// Share the theme preference with the Control Plane on this origin.
+const theme = $('#theme');
+function setTheme(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  theme.setAttribute('aria-pressed', String(dark));
+}
+
+function loadTheme() {
+  let saved;
+  try { saved = localStorage.getItem('theme'); } catch { /* Storage is optional. */ }
+  setTheme(saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+loadTheme();
+window.addEventListener('storage', event => {
+  if (event.key === 'theme' || event.key === null) loadTheme();
+});
+theme.onclick = () => {
+  const dark = !document.documentElement.classList.contains('dark');
+  setTheme(dark);
+  try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch { /* Tab only. */ }
+};
 
 let controller;
 let keys = [];
 let banks = [];
+let catalog;
+let editing;
 
 function clearDashboard() {
   controller?.abort();
@@ -81,7 +106,8 @@ async function load() {
   const [keyData, bankData] = await Promise.all([request('keys'), request('banks')]);
   keys = keyData.keys;
   banks = bankData.banks;
-  $('#create').disabled = !banks.length;
+  catalog = bankData;
+  $('#create').disabled = !banks.length && !catalog.tools.create.length;
   $('#no-banks').hidden = !!banks.length;
   renderKeys();
 }
@@ -122,6 +148,12 @@ function renderKeys() {
       for (const action of actions) group.append(element('span', action));
       permissions.append(group);
     }
+    if (key.create_tools.length) {
+      const group = element('div', null, 'group');
+      group.append(element('strong', 'Bank creation'));
+      for (const tool of key.create_tools) group.append(element('span', tool));
+      permissions.append(group);
+    }
     const expired = key.expires_at && Date.parse(key.expires_at) <= Date.now();
     const status = key.revoked_at || key.revoked ? 'Revoked' : expired ? 'Expired' :
       key.banks_valid === false ? 'Invalid' : 'Active';
@@ -132,6 +164,12 @@ function renderKeys() {
     row.insertCell().append(key.expires_at ? date(key.expires_at) : 'Never');
 
     const actions = row.insertCell();
+    if (status === 'Active') {
+      const edit = element('button', 'Edit');
+      edit.setAttribute('aria-label', 'Edit permissions for ' + key.name);
+      edit.onclick = () => openEditor(key);
+      actions.append(edit);
+    }
     if (status !== 'Revoked') {
       const button = element('button', 'Revoke', 'revoke');
       button.setAttribute('aria-label', 'Revoke ' + key.name);
@@ -155,42 +193,86 @@ $('#confirm').onclick = () => busy(revoke, async () => {
   await busy(dashboard, load);
 });
 
-$('#create').onclick = () => {
+function toolGroup(bank, kind, selected) {
+  const operations = catalog.tools[kind];
+  if (!operations.length) return;
+  const group = element('details');
+  if (bank !== null) group.dataset.bank = bank;
+  const summary = element('summary');
+  const count = element('span');
+  summary.append(element('strong', bank ?? 'Bank creation'),
+    element('span', bank === null ? 'Global' : kind === 'memory' ? 'Memory' : 'Knowledge'), count);
+  group.append(summary);
+  if (bank === null) {
+    group.append(element('p', 'Create new banks by ID. Access to their contents requires separate grants.'));
+  }
+  const choices = element('div', null, 'choices');
+  for (const tool of operations) {
+    const label = element('label');
+    const input = element('input');
+    input.type = 'checkbox';
+    input.checked = selected.includes(tool);
+    input.value = tool;
+    input.setAttribute('aria-label', tool + (bank === null ? '' : ' on ' + bank));
+    if (catalog.destructive.includes(tool)) label.className = 'destructive';
+    label.append(input, element('code', tool));
+    choices.append(label);
+  }
+  group.append(choices);
+  function updateCount() {
+    const total = choices.querySelectorAll(':checked').length;
+    count.textContent = total + ' / ' + operations.length;
+    group.classList.toggle('selected', total > 0);
+  }
+  group.onchange = updateCount;
+  updateCount();
+  $('#grants').append(group);
+}
+
+function openEditor(key) {
+  editing = key;
   $('#new-key').reset();
+  $('#identity').hidden = !!key;
+  for (const input of $('#identity').querySelectorAll('input, textarea')) input.disabled = !!key;
+  $('#editor-title').textContent = key ? 'Edit permissions · ' + key.name : 'Create API key';
+  $('#editor [type=submit]').textContent = key ? 'Save permissions' : 'Create key';
   $('#editor [role="alert"]').textContent = '';
   $('#grants').replaceChildren();
   for (const bank of banks) {
-    const row = $('#grants').insertRow();
-    const heading = element('th', bank);
-    heading.scope = 'row';
-    row.append(heading);
-    for (const operation of ['recall', 'retain', 'reflect']) {
-      const input = element('input');
-      input.type = 'checkbox';
-      input.value = operation;
-      input.setAttribute('aria-label', operation + ' on ' + bank);
-      row.insertCell().append(input);
-    }
+    toolGroup(bank, catalog.kinds[bank], key?.grants[bank] ?? []);
   }
+  toolGroup(null, 'create', key?.create_tools ?? []);
   editor.showModal();
-};
+}
+
+$('#create').onclick = () => openEditor(null);
 
 $('#new-key').onsubmit = event => {
   event.preventDefault();
   busy(editor, async () => {
     const grants = Object.create(null);
-    for (const row of $('#grants').rows) {
-      const selected = Array.from(row.querySelectorAll(':checked'), input => input.value);
-      if (selected.length) grants[row.cells[0].textContent] = selected;
+    let create_tools = [];
+    for (const group of $('#grants').children) {
+      const selected = Array.from(group.querySelectorAll(':checked'), input => input.value);
+      if (group.dataset.bank === undefined) create_tools = selected;
+      else if (selected.length) grants[group.dataset.bank] = selected;
     }
-    if (!Object.keys(grants).length) throw new Error('Choose at least one bank operation.');
+    if (!Object.keys(grants).length && !create_tools.length) throw new Error('Choose at least one tool.');
+    if (editing) {
+      const data = await request('keys/' + encodeURIComponent(editing.id) + '/permissions',
+        'PUT', {grants, create_tools});
+      Object.assign(editing, data.key);
+      editor.close();
+      renderKeys();
+      return;
+    }
     const expires = $('#expires').value;
     if (expires && !(Date.parse(expires) > Date.now())) throw new Error('Choose a future expiration time.');
 
     const {key, token} = await request('keys', 'POST', {
       name: $('#name').value.trim(),
       description: $('#description').value.trim(),
-      grants,
+      grants, create_tools,
       expires_at: expires ? new Date(expires).toISOString() : null,
     });
     editor.close();
@@ -228,6 +310,9 @@ for (const button of document.querySelectorAll('[data-copy]')) {
 
 // A deferred module can execute after the first pageshow.
 window.addEventListener('pageshow', event => {
-  if (event.persisted) openDashboard();
+  if (event.persisted) {
+    loadTheme();
+    openDashboard();
+  }
 });
 openDashboard();
