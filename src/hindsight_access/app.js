@@ -5,9 +5,6 @@ const result = $('#result');
 const revoke = $('#revoke');
 const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'});
 
-$('#api').value = new URL('v1/default', location.href).href;
-$('#mcp').value = new URL('/mcp', location.origin).href;
-
 // Share the theme preference with the Control Plane on this origin.
 const theme = $('#theme');
 function setTheme(dark) {
@@ -41,6 +38,10 @@ function clearDashboard() {
   controller?.abort();
   keys = [];
   banks = [];
+  catalog = editing = null;
+  resetGrid();
+  updateOptions(bankFilter, []);
+  updateOptions(toolFilter, []);
   $('#confirm').value = '';
   $('#secret').value = '';
   for (const dialog of document.querySelectorAll('dialog')) dialog.close();
@@ -48,7 +49,7 @@ function clearDashboard() {
   for (const node of document.querySelectorAll('tbody, [role="alert"], [role="status"], #target')) {
     node.replaceChildren();
   }
-  dashboard.hidden = $('#empty').hidden = $('#keys').hidden = $('#no-banks').hidden = true;
+  dashboard.hidden = $('#empty').hidden = $('#grid').hidden = $('#no-banks').hidden = true;
   $('#create').disabled = true;
 }
 
@@ -107,6 +108,10 @@ async function load() {
   keys = keyData.keys;
   banks = bankData.banks;
   catalog = bankData;
+  // Revoked and invalid keys can still reference banks or tools removed from the catalog.
+  updateOptions(bankFilter, [...banks, ...keys.flatMap(key => Object.keys(key.grants))]);
+  updateOptions(toolFilter, [...Object.values(catalog.tools).flat(),
+    ...keys.flatMap(allTools)]);
   $('#create').disabled = !banks.length && !catalog.tools.create.length;
   $('#no-banks').hidden = !!banks.length;
   renderKeys();
@@ -127,39 +132,139 @@ function date(value) {
   return time;
 }
 
+const pageSize = 10;
+const query = $('#query');
+const bankFilter = $('#bank');
+const toolFilter = $('#tool');
+const statusFilter = $('#status');
+const sort = $('#sort');
+const headings = document.querySelectorAll('[data-sort]');
+let descending = true;
+let page = 0;
+
+function allTools(key) {
+  return key.create_tools.concat(...Object.values(key.grants));
+}
+
+function keyStatus(key) {
+  if (key.revoked_at || key.revoked) return 'Revoked';
+  if (key.expires_at && Date.parse(key.expires_at) <= Date.now()) return 'Expired';
+  return key.banks_valid === false ? 'Invalid' : 'Active';
+}
+
+function updateOptions(select, values) {
+  const selected = select.value;
+  select.replaceChildren(select.options[0]);
+  for (const value of [...new Set(values)].sort()) select.add(new Option(value, value));
+  select.value = selected;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+}
+
+function resetGrid() {
+  query.value = bankFilter.value = toolFilter.value = statusFilter.value = '';
+  sort.value = 'created_at';
+  descending = true;
+  page = 0;
+}
+
+function changeSort(column, reverse = column === sort.value) {
+  descending = reverse ? !descending : column.endsWith('_at');
+  sort.value = column;
+  page = 0;
+  renderKeys();
+}
+
+for (const button of headings) {
+  sort.add(new Option('Sort by ' + button.textContent, button.dataset.sort));
+  button.onclick = () => changeSort(button.dataset.sort);
+}
+resetGrid();
+sort.onchange = () => changeSort(sort.value, false);
+$('#direction').onclick = () => changeSort(sort.value);
+$('#filters').oninput = () => {
+  page = 0;
+  renderKeys();
+};
+$('#reset').onclick = () => {
+  resetGrid();
+  renderKeys();
+  query.focus();
+};
+$('#previous').onclick = () => { page--; renderKeys(); };
+$('#next').onclick = () => { page++; renderKeys(); };
+
+function grantGroup(label, tools) {
+  const group = element('div', null, 'group');
+  for (const tool of tools) group.append(element('span', tool));
+  if (tools.length > 4) {
+    const details = element('details');
+    details.append(element('summary', label + ' · ' + tools.length + ' tools'), group);
+    return details;
+  }
+  group.prepend(element('strong', label));
+  return group;
+}
+
 function renderKeys() {
   $('#empty').hidden = !!keys.length;
-  $('#keys').hidden = !keys.length;
+  $('#grid').hidden = !keys.length;
+  const bank = bankFilter.value;
+  const tool = toolFilter.value;
+  const terms = query.value.trim().toLowerCase().split(/\s+/);
+  const rows = keys.filter(key => {
+    if (statusFilter.value && keyStatus(key) !== statusFilter.value) return false;
+    if (bank && !Object.hasOwn(key.grants, bank)) return false;
+    const tools = bank ? key.grants[bank] : allTools(key);
+    if (tool && !tools.includes(tool)) return false;
+    const text = [key.name, key.prefix, key.description, ...Object.keys(key.grants), ...tools]
+      .join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+
+  const column = sort.value;
+  for (const button of headings) {
+    const active = button.dataset.sort === column;
+    button.parentElement.setAttribute('aria-sort', active ? (descending ? 'descending' : 'ascending') : 'none');
+  }
+  $('#direction').textContent = descending ? '↓' : '↑';
+  rows.sort((a, b) => {
+    const left = column === 'status' ? keyStatus(a) : a[column];
+    const right = column === 'status' ? keyStatus(b) : b[column];
+    // "Never" stays at the bottom in both directions.
+    if (!left || !right) return Number(!left) - Number(!right);
+    const order = column.endsWith('_at') ? Date.parse(left) - Date.parse(right) :
+      left.localeCompare(right, undefined, {numeric: true, sensitivity: 'base'});
+    return descending ? -order : order;
+  });
+
+  page = Math.max(0, Math.min(page, Math.ceil(rows.length / pageSize) - 1));
+  const start = page * pageSize;
+  const end = Math.min(start + pageSize, rows.length);
+  $('#keys').hidden = !rows.length;
+  $('#no-match').hidden = !!rows.length;
+  $('#previous').disabled = !page;
+  $('#next').disabled = end === rows.length;
+  $('#pager .buttons').hidden = rows.length <= pageSize;
+  const range = rows.length > pageSize ? (start + 1) + '–' + end + ' of ' : '';
+  const total = keys.length === rows.length ? '' : ' (filtered from ' + keys.length + ')';
+  $('#count').textContent = range + rows.length + (rows.length === 1 ? ' key' : ' keys') + total;
   const body = $('#keys tbody');
   body.replaceChildren();
-  for (const key of keys) {
+  for (const key of rows.slice(start, end)) {
     const row = body.insertRow();
     const info = row.insertCell();
     info.append(element('strong', key.name), element('code', key.prefix + '…'));
     if (key.description) info.append(element('p', key.description));
-    const created = element('small', 'Created ');
-    created.append(date(key.created_at));
-    info.append(created);
-
     const permissions = row.insertCell();
     for (const [bank, actions] of Object.entries(key.grants)) {
-      const group = element('div', null, 'group');
-      group.append(element('strong', bank));
-      for (const action of actions) group.append(element('span', action));
-      permissions.append(group);
+      permissions.append(grantGroup(bank, actions));
     }
-    if (key.create_tools.length) {
-      const group = element('div', null, 'group');
-      group.append(element('strong', 'Bank creation'));
-      for (const tool of key.create_tools) group.append(element('span', tool));
-      permissions.append(group);
-    }
-    const expired = key.expires_at && Date.parse(key.expires_at) <= Date.now();
-    const status = key.revoked_at || key.revoked ? 'Revoked' : expired ? 'Expired' :
-      key.banks_valid === false ? 'Invalid' : 'Active';
+    if (key.create_tools.length) permissions.append(grantGroup('Bank creation', key.create_tools));
+    const status = keyStatus(key);
     const state = row.insertCell();
     state.append(element('span', status, 'badge ' + status.toLowerCase()));
     if (key.revoked_at) state.append(date(key.revoked_at));
+    row.insertCell().append(date(key.created_at));
     row.insertCell().append(key.last_used_at ? date(key.last_used_at) : 'Never');
     row.insertCell().append(key.expires_at ? date(key.expires_at) : 'Never');
 
@@ -280,6 +385,7 @@ $('#new-key').onsubmit = event => {
     $('#result [role="status"]').textContent = '';
     result.showModal();
     keys.unshift(key);
+    resetGrid();
     renderKeys();
   });
 };
@@ -294,19 +400,16 @@ for (const dialog of [editor, revoke]) {
 }
 result.onclose = () => { $('#secret').value = ''; };
 
-for (const button of document.querySelectorAll('[data-copy]')) {
-  const input = document.getElementById(button.dataset.copy);
-  const feedback = button.closest('section, dialog').querySelector('[role="status"]');
-  button.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(input.value);
-      feedback.textContent = (input.labels[0]?.textContent || 'API key') + ' copied.';
-    } catch {
-      input.select();
-      feedback.textContent = 'Clipboard unavailable. Copy the selected text manually.';
-    }
-  };
-}
+$('#copy-key').onclick = async () => {
+  const feedback = $('#result [role="status"]');
+  try {
+    await navigator.clipboard.writeText($('#secret').value);
+    feedback.textContent = 'API key copied.';
+  } catch {
+    $('#secret').select();
+    feedback.textContent = 'Clipboard unavailable. Copy the selected text manually.';
+  }
+};
 
 // A deferred module can execute after the first pageshow.
 window.addEventListener('pageshow', event => {

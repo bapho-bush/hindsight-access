@@ -76,38 +76,54 @@
         <h2>No API keys yet</h2>
         <p>Each agent can have its own key and permissions.</p>
       </div>
-      <table id="keys" class="panel" hidden>
-        <thead>
-          <tr>
-            <th scope="col">Key</th><th scope="col">Bank permissions</th>
-            <th scope="col">Status</th><th scope="col">Last used</th>
-            <th scope="col">Expires</th><th scope="col" aria-label="Actions"></th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <h2>Agent endpoints</h2>
-      <div class="panel endpoints">
-        <div>
-          <label for="api">API base URL</label>
-          <div class="url">
-            <input readonly id="api">
-            <button data-copy="api" aria-label="Copy API base URL" title="Copy API base URL">
-              <svg aria-hidden="true"><use href="#copy"/></svg>
-            </button>
+      <div id="grid" hidden>
+        <div id="filters" role="search" aria-label="Filter keys">
+          <div class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/>
+            </svg>
+            <input id="query" type="search" aria-label="Search keys" autocomplete="off"
+              placeholder="Search keys, banks or tools…" spellcheck="false">
           </div>
+          <select id="status" aria-label="Status">
+            <option value="">All statuses</option>
+            <option>Active</option><option>Revoked</option>
+            <option>Expired</option><option>Invalid</option>
+          </select>
+          <select id="bank" aria-label="Bank"><option value="">All banks</option></select>
+          <select id="tool" aria-label="Tool"><option value="">All tools</option></select>
+          <button id="reset">Reset</button>
         </div>
-        <div>
-          <label for="mcp">MCP endpoint</label>
-          <div class="url">
-            <input readonly id="mcp">
-            <button data-copy="mcp" aria-label="Copy MCP endpoint" title="Copy MCP endpoint">
-              <svg aria-hidden="true"><use href="#copy"/></svg>
-            </button>
+        <div id="mobile-sort">
+          <select id="sort" aria-label="Sort by"></select>
+          <button id="direction" aria-label="Reverse sort direction"></button>
+        </div>
+        <table id="keys" class="panel" aria-label="API keys">
+          <thead>
+            <tr>
+              <th scope="col"><button data-sort="name">Key</button></th>
+              <th scope="col">Bank permissions</th>
+              <th scope="col"><button data-sort="status">Status</button></th>
+              <th scope="col"><button data-sort="created_at">Created</button></th>
+              <th scope="col"><button data-sort="last_used_at">Last used</button></th>
+              <th scope="col"><button data-sort="expires_at">Expires</button></th>
+              <th scope="col" aria-label="Actions"></th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <div id="no-match" class="panel" hidden>
+          <h2>No matching keys</h2>
+          <p>Try another search or reset the filters.</p>
+        </div>
+        <div class="bar" id="pager">
+          <span role="status" id="count"></span>
+          <div class="buttons">
+            <button id="previous">Previous</button>
+            <button id="next">Next</button>
           </div>
         </div>
       </div>
-      <p role="status"></p>
     </section>
   </main>
 
@@ -142,7 +158,7 @@
     <p role="status"></p>
     <div class="buttons">
       <button data-close>Done</button>
-      <button data-copy="secret" class="primary" autofocus>
+      <button id="copy-key" class="primary" autofocus>
         <svg aria-hidden="true"><use href="#copy"/></svg>
         Copy key
       </button>

@@ -26,6 +26,8 @@ curl -fsS -X PUT -H "Authorization: Bearer $TENANT_KEY" -H 'Content-Type: applic
 
 Open [the dashboard](http://127.0.0.1:18888/ext/access/) and follow the link to sign in through the Control Plane with `CP_ACCESS_KEY` from the local `.env`. An existing Control Plane session opens the dashboard directly. Click **Create key**, enter a name, choose permissions and optionally set a local expiry. Save the `ha_` agent token immediately because it is shown only once. Click **Edit** to change grants without changing the token. For rotation, issue a replacement, switch clients and revoke the old key.
 
+Search keys by name, displayed prefix, description, bank or tool. Combine status, bank and tool filters to check permissions on a specific bank. Click a column heading to sort, or use the sort menu on mobile. Search and filtering run in the browser.
+
 Run the tests only against this **local mock stack**. Integration tests create and delete temporary banks. Revoked or invalid key records stay visible until you discard the demo database.
 
 ```sh
